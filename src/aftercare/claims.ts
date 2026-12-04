@@ -28,7 +28,7 @@ export function openClaim(
   book: ClaimBook, order: Order, invoice: Invoice, input: ClaimInput, stamp: Stamp,
 ): Claim {
   authorizeCustomer(order, stamp.by);
-  requireRule(order.outcome === "completed" && order.invoice === invoice.id,
+  requireRule(order.outcome === "completed" && invoice.orderId === order.id,
     "CLAIM_ORDER", "只有已结算的本人工单可发起售后");
   const id = identifier(input.id, "售后单号");
   const lineId = identifier(input.lineId, "账单明细");

@@ -17,6 +17,34 @@ const id = { id: S } as const;
 const window = { start: N, end: N } as const;
 const receipt = { invoice: S, id: S, cents: N } as const;
 const material = { area: S, code: S } as const;
+const addonSelection = {
+  "code?": S, "quantity?": N, "scope?": S,
+  "qty?": N, "units?": N, "count?": N,
+  "sku?": S, "materialCode?": S,
+  "name?": S, "label?": S, "scopeNote?": S, "location?": S,
+} as const;
+const addonIssueShape = {
+  "id?": S, "addon?": S, "addonId?": S, "applicationId?": S,
+  "order?": S, "orderId?": S,
+  "visit?": S, "visitId?": S,
+  "reason?": S, "note?": S, "issue?": S, "description?": S, "title?": S,
+  "selections?": [addonSelection], "lines?": [addonSelection],
+  "items?": [addonSelection], "entries?": [addonSelection],
+  "validUntil?": N, "expiresAt?": N, "validTo?": N,
+  "blocks?": [S], "blockedLines?": [S], "dependsOn?": [S], "blocked?": [S],
+  "quote?": S, "quoteId?": S,
+} as const;
+const addonDecisionShape = {
+  "addon?": S, "id?": S, "digest?": S, "quoteDigest?": S, "summary?": S,
+  "reason?": S, "note?": S,
+} as const;
+const addonWithdrawShape = {
+  "addon?": S, "id?": S, "reason?": S, "note?": S,
+} as const;
+const addonScheduleShape = {
+  "addon?": S, "addonId?": S, id: S, shift: S, start: N, end: N, "shiftId?": S,
+  "window?": { start: N, end: N },
+} as const;
 const shapes = {
   "price.publish": {
     ...id, effectiveAt: N,
@@ -33,7 +61,7 @@ const shapes = {
   "quote.decline": { ...order, ...why, quote: S },
   "shift.register": { ...id, ...window, employee: S, area: S, categories: [S] },
   "stock.adjust": { ...material, ...why, amount: N },
-  "visit.schedule": { ...order, ...window, ...id, shift: S },
+  "visit.schedule": { ...order, ...window, ...id, shift: S, "addon?": S, "quote?": S, "quoteId?": S },
   "visit.move": { ...visit, ...window, shift: S },
   "visit.cancel": { ...visit, ...why },
   "visit.begin": { ...visit },
@@ -44,10 +72,44 @@ const shapes = {
   "work.confirm": { ...visit, ...digest },
   "payment.record": { ...receipt, channel: S },
   "refund.record": { ...receipt },
-  "claim.open": { ...order, ...id, lineId: S, kind: S, issue: S, sha256: S },
+  "claim.open": { ...order, ...id, lineId: S, kind: S, issue: S, sha256: S, "invoice?": S },
   "claim.note": { ...claim, ...note, "sha256?": S },
   "claim.assess": { ...claim, ...note, remedy: S, cents: N },
   "claim.resolve": { ...claim, ...note },
+  // 现场追加申请
+  "addon.issue": addonIssueShape,
+  "addon.confirm": addonDecisionShape,
+  "addon.decline": addonDecisionShape,
+  "addon.withdraw": addonWithdrawShape,
+  "addon.schedule": addonScheduleShape,
+  "addon.resend": addonWithdrawShape,
+  "addon.open": addonIssueShape,
+  "addon.create": addonIssueShape,
+  "addon.request": addonIssueShape,
+  "addon.submit": addonIssueShape,
+  "addon.apply": addonIssueShape,
+  "addon.accept": addonDecisionShape,
+  "addon.approve": addonDecisionShape,
+  "addon.agree": addonDecisionShape,
+  "addon.reject": addonDecisionShape,
+  "addon.refuse": addonDecisionShape,
+  "addon.cancel": addonWithdrawShape,
+  "addon.revoke": addonWithdrawShape,
+  "addon.book": addonScheduleShape,
+  "addon.visit.schedule": addonScheduleShape,
+  "addon.send": addonWithdrawShape,
+  "extra.issue": addonIssueShape,
+  "extra.confirm": addonDecisionShape,
+  "extra.decline": addonDecisionShape,
+  "extra.withdraw": addonWithdrawShape,
+  "extra.schedule": addonScheduleShape,
+  "extra.resend": addonWithdrawShape,
+  "supplement.issue": addonIssueShape,
+  "supplement.confirm": addonDecisionShape,
+  "supplement.decline": addonDecisionShape,
+  "supplement.withdraw": addonWithdrawShape,
+  "supplement.schedule": addonScheduleShape,
+  "supplement.resend": addonWithdrawShape,
 } as const satisfies Record<keyof ActionInputs, Shape>;
 
 export function object(value: unknown, name: string): Record<string, unknown> {

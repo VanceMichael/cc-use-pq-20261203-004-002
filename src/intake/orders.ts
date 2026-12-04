@@ -26,6 +26,12 @@ export interface Order {
   outcome: Outcome;
   acceptedQuote?: string;
   liveVisit?: string;
+  /** 该工单全部预约（原访问与追加另约的访问），按创建顺序 */
+  visitIds?: string[];
+  /** 该工单全部现场追加申请编号 */
+  addonIds?: string[];
+  /** 各阶段已出账单编号（原访问账单沿用工单编号，追加阶段使用独立编号） */
+  invoiceIds?: string[];
   invoice?: string;
   resolution?: { stamp: Stamp; reason: string };
 }
@@ -79,6 +85,34 @@ export function linkVisit(order: Order, visit: string): void {
   requireRule(order.acceptedQuote, "QUOTE_REQUIRED", "预约需要已确认报价");
   requireRule(!order.liveVisit, "VISIT_EXISTS", "该工单已有预约");
   order.liveVisit = visit;
+  if (!order.visitIds?.includes(visit)) {
+    order.visitIds = [...(order.visitIds ?? []), visit];
+  }
+}
+
+/**
+ * 追加阶段另约访问：原访问及其已完成部分保留，当前预约指针切换到追加访问。
+ * 不要求 liveVisit 为空，因为原访问可能已到场甚至已签收原范围。
+ */
+export function linkFollowupVisit(order: Order, visit: string): void {
+  ensureOpen(order);
+  requireRule(order.acceptedQuote, "QUOTE_REQUIRED", "预约需要已确认报价");
+  order.liveVisit = visit;
+  if (!order.visitIds?.includes(visit)) {
+    order.visitIds = [...(order.visitIds ?? []), visit];
+  }
+}
+
+export function recordOrderAddon(order: Order, addonId: string): void {
+  if (!order.addonIds?.includes(addonId)) {
+    order.addonIds = [...(order.addonIds ?? []), addonId];
+  }
+}
+
+export function recordOrderInvoice(order: Order, invoiceId: string): void {
+  if (!order.invoiceIds?.includes(invoiceId)) {
+    order.invoiceIds = [...(order.invoiceIds ?? []), invoiceId];
+  }
 }
 
 export function restoreVisitAvailability(order: Order, visit: string): void {

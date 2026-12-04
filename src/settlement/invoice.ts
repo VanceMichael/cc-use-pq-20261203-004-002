@@ -36,6 +36,10 @@ export interface Invoice {
   id: string;
   orderId: string;
   quoteId: string;
+  /** 账单来源完工单所属预约（追加阶段账单指向追加访问） */
+  visitId: string;
+  /** primary=原访问账单（编号与工单相同）；addon=现场追加阶段账单 */
+  phase: "primary" | "addon";
   completionDigest: string;
   lines: InvoiceLine[];
   billed: Stamp;
@@ -46,13 +50,21 @@ export interface Invoice {
 }
 export type InvoiceBook = Record<string, Invoice>;
 
+export interface IssueInvoiceOptions {
+  id?: string;
+  visitId?: string;
+  phase?: Invoice["phase"];
+}
+
 export function issueInvoice(
   book: InvoiceBook, order: Order, quote: Quote, completion: Completion, stamp: Stamp,
+  options: IssueInvoiceOptions = {},
 ): Invoice {
-  const id = order.id;
+  const id = options.id ?? order.id;
   requireRule(!book[id], "INVOICE_EXISTS", "工单已出账");
+  const visitId = options.visitId ?? order.liveVisit;
   requireRule(quote.orderId === order.id && completion.quoteId === quote.id &&
-    completion.visitId === order.liveVisit && completion.accepted,
+    completion.visitId === visitId && completion.accepted,
     "INVOICE_SOURCE", "确认报价和完工记录不配套");
   const lines: InvoiceLine[] = [];
   for (const performed of completion.lines) {
@@ -68,7 +80,9 @@ export function issueInvoice(
     });
   }
   const invoice: Invoice = {
-    id, orderId: order.id, quoteId: quote.id, completionDigest: completion.digest, lines,
+    id, orderId: order.id, quoteId: quote.id, visitId: completion.visitId,
+    phase: options.phase ?? "primary",
+    completionDigest: completion.digest, lines,
     billed: stamp, originalCents: total(lines.map(line => line.cents)),
     credits: [], payments: [], refunds: [],
   };

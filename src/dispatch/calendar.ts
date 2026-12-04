@@ -131,6 +131,31 @@ export function scheduleVisit(
   return visit;
 }
 
+/**
+ * 为客户已同意的现场追加另约一次独立上门。
+ * 与 scheduleVisit 的区别：使用追加报价（quote.addonId），不调用 linkVisit
+ * 占用工单的唯一预约槽；工单的当前预约指针由编排层切换到本次追加访问，
+ * 原访问及其已完成部分保持不动。时段时长、班次覆盖与技师冲突仍由 checkWindow 统一核对。
+ */
+export function scheduleFollowupVisit(
+  calendar: Calendar, order: Order, quote: Quote, idInput: string,
+  shiftId: string, window: Window, stamp: Stamp,
+): Visit {
+  role(stamp.by, "desk");
+  const id = identifier(idInput, "预约号");
+  requireRule(!calendar.visits[id], "VISIT_DUPLICATE", "预约号已使用");
+  requireRule(quote.orderId === order.id && Boolean(quote.addonId),
+    "ADDON_QUOTE", "追加预约必须使用独立的追加报价");
+  const shift = checkWindow(calendar, order, quote, shiftId, window, stamp);
+  const visit: Visit = {
+    id, orderId: order.id, quoteId: quote.id, employee: shift.employee,
+    shift: shift.id, start: window.start, end: window.end,
+    status: "scheduled", scheduled: stamp, moves: [],
+  };
+  calendar.visits[id] = visit;
+  return visit;
+}
+
 export function moveVisit(
   calendar: Calendar, order: Order, quote: Quote, visit: Visit,
   shiftId: string, window: Window, stamp: Stamp,

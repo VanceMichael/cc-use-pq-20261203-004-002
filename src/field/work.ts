@@ -3,6 +3,8 @@ import type { Visit } from "../dispatch/calendar.js";
 import type { Quote } from "../offer/quotes.js";
 import { checkLineEvidence } from "./evidence.js";
 import type { EvidenceBook, EvidenceKind } from "./evidence.js";
+import { blockingAddon } from "../addon/requests.js";
+import type { AddonBook } from "../addon/requests.js";
 import { distinct, fingerprint, found, identifier, integer, requireRule, text } from "../domain/shared.js";
 import type { Stamp } from "../domain/shared.js";
 import { authorizeCustomer } from "../intake/orders.js";
@@ -39,7 +41,8 @@ function requiredEvidence(kind: string, quantity: number): EvidenceKind[] {
 }
 
 export function logWork(
-  book: FieldBook, evidence: EvidenceBook, visit: Visit, quote: Quote, input: WorkInput, stamp: Stamp,
+  book: FieldBook, evidence: EvidenceBook, visit: Visit, quote: Quote, input: WorkInput,
+  stamp: Stamp, addons: AddonBook = {},
 ): ExecutedLine {
   assigned(visit, stamp);
   requireRule(visit.status === "onsite", "WORK_STAGE", "到场后才能填写施工记录");
@@ -49,6 +52,11 @@ export function logWork(
   const lineId = identifier(input.lineId, "施工明细");
   const line = found(quote.lines.find(item => item.id === lineId), "报价明细");
   const quantity = integer(input.quantity, "实际数量", 0, line.quantity);
+  // 追加是该原工序的前置条件且追加尚未完工时，不能按旧报价登记正数量完工；
+  // 零数量表示本轮不施工（延后到追加阶段或现场确认无需施工），仍可登记。
+  const blocker = blockingAddon(addons, visit.id, lineId);
+  requireRule(!blocker || quantity === 0, "ADDON_BLOCKED",
+    "工序 " + lineId + " 以追加项目为前置，追加完成前不能按原报价登记完工");
   const outcome = text(input.outcome, "施工情况", 800);
   requireRule(input.evidenceIds.length <= 30, "EVIDENCE_LIMIT", "施工凭证数量过多", 400);
   checkLineEvidence(evidence, visit, lineId, input.evidenceIds, requiredEvidence(line.price.kind, quantity));
@@ -90,7 +98,9 @@ export function confirmable(
   book: FieldBook, order: Order, visit: Visit, digest: string, stamp: Stamp,
 ): Completion {
   authorizeCustomer(order, stamp.by);
-  requireRule(visit.orderId === order.id && visit.id === order.liveVisit && visit.status === "onsite",
+  // 一个工单可有原访问与追加另约访问两个履约阶段；各访问的完工单独立确认，
+  // 不要求该访问仍是工单当前指针（另约追加后原访问仍可签收已完成部分）。
+  requireRule(visit.orderId === order.id && visit.status === "onsite",
     "WORK_STAGE", "预约不在待完工确认阶段");
   const completion = found(currentCompletion(book, visit.id), "完工确认单");
   requireRule(completion.digest === digest && !completion.accepted && !completion.objections.length,

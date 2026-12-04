@@ -31,10 +31,15 @@ export interface Quote {
   accepted?: Stamp;
   supersededAt?: number;
   declined?: { stamp: Stamp; reason: string };
+  /** 追加报价：由现场追加申请生成，条款独立于原确认报价，不替换原报价 */
+  addonId?: string;
+  parentQuoteId?: string;
 }
 export type QuoteBook = Record<string, Quote>;
 
-function buildLines(order: Order, catalog: Catalog, selections: Selection[], stamp: Stamp) {
+export function buildQuoteLines(
+  order: Order, catalog: Catalog, selections: Selection[], stamp: Stamp,
+): { lines: QuoteLine[]; sheetId: string } {
   const sheet = currentPrices(catalog, stamp.at);
   requireRule(selections.length > 0 && selections.length <= 80, "QUOTE_LINES", "报价明细数量不正确", 400);
   distinct(selections.map(s => s.code), "报价价目");
@@ -57,6 +62,49 @@ function buildLines(order: Order, catalog: Catalog, selections: Selection[], sta
   requireRule(lines.filter(line => line.price.kind === "travel").length <= 1,
     "TRAVEL_DUPLICATE", "同一报价只能收一次上门费", 400);
   return { lines, sheetId: sheet.id };
+}
+
+function buildLines(order: Order, catalog: Catalog, selections: Selection[], stamp: Stamp) {
+  return buildQuoteLines(order, catalog, selections, stamp);
+}
+
+/**
+ * 生成现场追加报价。追加报价是独立承诺：只包含追加范围的明细快照，
+ * 不修改、不替代工单原已确认报价；同一追加申请与其报价共用编号空间外的同一 id。
+ */
+export function issueAddonQuote(
+  book: QuoteBook,
+  catalog: Catalog,
+  order: Order,
+  idInput: string,
+  addonId: string,
+  parentQuoteId: string,
+  selections: Selection[],
+  stamp: Stamp,
+): Quote {
+  const id = identifier(idInput, "追加报价号");
+  requireRule(!book[id], "QUOTE_EXISTS", "报价号已存在");
+  const parent = found(book[parentQuoteId], "原确认报价");
+  requireRule(parent.orderId === order.id && parent.accepted, "ADDON_BASE_QUOTE", "追加必须基于已确认的原报价");
+  const prior = quoteHistory(book, order.id);
+  const { lines, sheetId } = buildQuoteLines(order, catalog, selections, stamp);
+  const terms = {
+    id,
+    orderId: order.id,
+    version: (prior[0]?.version ?? 0) + 1,
+    sheetId,
+    lines,
+    totalCents: total(lines.map(line => line.totalCents)),
+    durationMinutes: total(lines.map(line => line.quantity * line.price.minutes), "预计工时"),
+    published: stamp,
+    validUntil: stamp.at + 30 * 86_400_000,
+    addonId,
+    parentQuoteId,
+  };
+  requireRule(terms.durationMinutes <= 720, "QUOTE_DURATION", "追加工序预计超过单次上门时长", 400);
+  const quote = { ...terms, digest: fingerprint(terms) };
+  book[id] = quote;
+  return quote;
 }
 
 export function issueQuote(

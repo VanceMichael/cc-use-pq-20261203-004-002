@@ -8,10 +8,12 @@ import { invoiceBalance } from "../settlement/invoice.js";
 import { currentCompletion } from "../field/work.js";
 import { quoteHistory } from "../offer/quotes.js";
 import { stockBalance } from "../dispatch/materials.js";
+import { addonsForOrder } from "../addon/requests.js";
 
 const stages = [
   "prepare-quote", "await-confirmation", "await-stock", "await-booking",
   "await-visit", "visit-late", "onsite", "await-signoff", "signoff-objected",
+  "addon-pending", "addon-await-schedule", "addon-scheduled",
   "payment-due", "refund-due", "review-claim", "resolved", "cancelled",
 ] as const;
 export type Stage = (typeof stages)[number];
@@ -34,17 +36,6 @@ function mainStage(state: State, order: Order, at: number): DeskRow {
   if (claim) {
     return item("review-claim", claim.opened.at, [claim.id, claim.lineId]);
   }
-  const invoice = order.invoice ? state.invoices[order.invoice] : undefined;
-  if (invoice) {
-    const balance = invoiceBalance(invoice, withheldTotal(state.claims, invoice));
-    if (balance.refundable) {
-      return item("refund-due", invoice.credits.at(-1)?.stamp.at ?? invoice.billed.at, [String(balance.refundable)]);
-    }
-    if (balance.collectible) {
-      return item("payment-due", invoice.billed.at, [String(balance.collectible)]);
-    }
-    return item("resolved", invoice.billed.at);
-  }
   const visit = order.liveVisit ? state.calendar.visits[order.liveVisit] : undefined;
   if (visit?.status === "onsite") {
     const completion = currentCompletion(state.field, visit.id);
@@ -59,6 +50,30 @@ function mainStage(state: State, order: Order, at: number): DeskRow {
     return at >= visit.end ? item("visit-late", visit.end, [visit.id])
       : item("await-visit", visit.scheduled.at, [visit.id]);
   }
+  // 原访问已结束但追加申请尚未答复或尚未另约：柜台的下一步是跟进追加
+  const addons = addonsForOrder(state.addons, order.id);
+  const openAddon = addons.find(addon => addon.status === "pending")
+    ?? addons.find(addon => addon.status === "accepted");
+  if (openAddon) {
+    if (openAddon.status === "pending") {
+      return item("addon-pending", openAddon.opened.at,
+        [openAddon.id, String(openAddon.totalCents)]);
+    }
+    return item("addon-await-schedule",
+      openAddon.decision?.stamp.at ?? openAddon.opened.at,
+      [openAddon.id, String(openAddon.durationMinutes)]);
+  }
+  const invoice = order.invoice ? state.invoices[order.invoice] : undefined;
+  if (invoice) {
+    const balance = invoiceBalance(invoice, withheldTotal(state.claims, invoice));
+    if (balance.refundable) {
+      return item("refund-due", invoice.credits.at(-1)?.stamp.at ?? invoice.billed.at, [String(balance.refundable)]);
+    }
+    if (balance.collectible) {
+      return item("payment-due", invoice.billed.at, [String(balance.collectible)]);
+    }
+    return item("resolved", invoice.billed.at);
+  }
   const accepted = order.acceptedQuote ? state.quotes[order.acceptedQuote] : undefined;
   if (accepted?.accepted) {
     const missing = accepted.lines.filter(line => line.price.kind === "part" &&
@@ -67,7 +82,8 @@ function mainStage(state: State, order: Order, at: number): DeskRow {
       : item("await-booking", accepted.accepted.at);
   }
   const active = quoteHistory(state.quotes, order.id)
-    .find(quote => !quote.declined && quote.supersededAt === undefined && at < quote.validUntil);
+    .find(quote => !quote.declined && quote.supersededAt === undefined && at < quote.validUntil
+      && !quote.addonId);
   return active ? item("await-confirmation", active.published.at, [active.id]) : item("prepare-quote", order.opened.at);
 }
 

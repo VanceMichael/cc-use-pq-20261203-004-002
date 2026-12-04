@@ -10,8 +10,32 @@ import { stockBalance } from "../dispatch/materials.js";
 import { evidenceForVisit } from "../field/evidence.js";
 import { invoiceBalance } from "../settlement/invoice.js";
 import { claimsForOrder, withheldTotal } from "../aftercare/claims.js";
+import { addonsForOrder } from "../addon/requests.js";
+import type { AddonRequest } from "../addon/requests.js";
 import type { Ledger } from "../persistence/database.js";
 import type { State } from "../persistence/state.js";
+
+function addonView(state: State, addon: AddonRequest) {
+  return {
+    ...addon,
+    quote: state.quotes[addon.quoteId] ?? undefined,
+    followVisit: addon.followVisitId ? state.calendar.visits[addon.followVisitId] ?? undefined : undefined,
+  };
+}
+
+function readAddonAllowed(state: State, addon: AddonRequest, actor: Actor): void {
+  if (actor.role === "customer") {
+    const order = state.orders[addon.orderId];
+    requireRule(order?.customer === actor.id, "OWNER", "不能读取其他客户的追加申请", 403);
+    return;
+  }
+  if (actor.role === "technician") {
+    const base = state.calendar.visits[addon.visitId];
+    const follow = addon.followVisitId ? state.calendar.visits[addon.followVisitId] : undefined;
+    requireRule(base?.employee === actor.id || follow?.employee === actor.id,
+      "ASSIGNMENT", "当前技师未参与该追加申请", 403);
+  }
+}
 
 function readAllowed(state: State, order: Order, actor: Actor): void {
   if (actor.role === "customer") {
@@ -32,22 +56,53 @@ export function orderDetail(ledger: Ledger, id: string, actor: Actor) {
   if (actor.role === "technician") {
     const visit = found(visits.find(item => item.id === order.liveVisit), "当前预约");
     const quote = found(state.quotes[visit.quoteId], "当前报价");
+    const addons = addonsForOrder(state.addons, order.id)
+      .filter(addon => state.calendar.visits[addon.visitId]?.employee === actor.id
+        || (addon.followVisitId ? state.calendar.visits[addon.followVisitId]?.employee === actor.id : false))
+      .map(addon => addonView(state, addon));
     return {
       revision, order: { id: order.id, location: order.location, issue: order.issue, asset: order.asset },
       visits: [visit], workScope: quote.lines.map(item => ({ id: item.id, scope: item.scope, units: item.quantity })),
       evidence: evidenceForVisit(state.evidence, visit.id), records: state.field.actual[visit.id] ?? {},
+      addons,
     };
   }
   const invoice = order.invoice ? state.invoices[order.invoice] : undefined;
   const withheld = invoice ? withheldTotal(state.claims, invoice) : undefined;
+  const invoices = Object.values(state.invoices)
+    .filter(item => item.orderId === order.id)
+    .sort((a, b) => a.billed.at - b.billed.at || a.id.localeCompare(b.id));
   return {
-    revision, order, quotes: quoteHistory(state.quotes, order.id), visits,
+    revision, order, quotes: quoteHistory(state.quotes, order.id),
+    addons: addonsForOrder(state.addons, order.id).map(addon => addonView(state, addon)),
+    visits,
     fulfillment: visits.map(visit => ({
       visitId: visit.id, evidence: evidenceForVisit(state.evidence, visit.id),
       confirmations: state.field.completion[visit.id] ?? [],
     })),
-    invoice, balance: invoice ? invoiceBalance(invoice, withheld) : undefined,
+    invoice,
+    invoices: invoices.map(item => ({
+      ...item, balance: invoiceBalance(item, withheldTotal(state.claims, item)),
+    })),
+    balance: invoice ? invoiceBalance(invoice, withheld) : undefined,
     claims: claimsForOrder(state.claims, order.id),
+  };
+}
+
+export function addonDetail(ledger: Ledger, id: string, actor: Actor) {
+  const { revision, value: state } = ledger.read();
+  const addon = found(state.addons[identifier(id, "追加申请号")], "追加申请");
+  readAddonAllowed(state, addon, actor);
+  return { revision, addon: addonView(state, addon) };
+}
+
+export function orderAddons(ledger: Ledger, id: string, actor: Actor) {
+  const { revision, value: state } = ledger.read();
+  const order = orderAt(state.orders, id);
+  readAllowed(state, order, actor);
+  return {
+    revision, order: order.id,
+    addons: addonsForOrder(state.addons, order.id).map(addon => addonView(state, addon)),
   };
 }
 

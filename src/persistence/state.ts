@@ -7,11 +7,13 @@ import type { EvidenceBook } from "../field/evidence.js";
 import type { FieldBook } from "../field/work.js";
 import type { InvoiceBook } from "../settlement/invoice.js";
 import type { ClaimBook } from "../aftercare/claims.js";
+import type { AddonBook } from "../addon/requests.js";
 
 export interface State {
   catalog: Catalog;
   orders: OrderBook;
   quotes: QuoteBook;
+  addons: AddonBook;
   calendar: Calendar;
   warehouse: Warehouse;
   evidence: EvidenceBook;
@@ -25,6 +27,7 @@ export function emptyState(): State {
     catalog: {},
     orders: {},
     quotes: {},
+    addons: {},
     calendar: { shifts: {}, visits: {} },
     warehouse: { counts: {}, holds: {}, movements: [] },
     evidence: {},
